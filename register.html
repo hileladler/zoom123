@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="he">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>וידאו צ'אט</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #0f172a;
+      color: white;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      margin: 0;
+    }
+    h1 { margin-bottom: 20px; }
+    #videos {
+      display: flex;
+      gap: 10px;
+    }
+    video {
+      width: 300px;
+      height: 225px;
+      background: black;
+      border-radius: 10px;
+      border: 2px solid #334155;
+    }
+    button {
+      background: #3b82f6;
+      border: none;
+      color: white;
+      padding: 10px 20px;
+      font-size: 16px;
+      border-radius: 8px;
+      cursor: pointer;
+      margin-top: 20px;
+    }
+    button:hover { background: #2563eb; }
+    #link {
+      margin-top: 15px;
+      color: #93c5fd;
+      cursor: pointer;
+      user-select: all;
+    }
+  </style>
+</head>
+<body>
+  <h1>📹 חדר וידאו</h1>
+  <div id="videos">
+    <video id="localVideo" autoplay muted></video>
+    <video id="remoteVideo" autoplay></video>
+  </div>
+  <button id="createBtn">צור קישור שיחה</button>
+  <div id="link"></div>
+
+  <script>
+    const localVideo = document.getElementById("localVideo");
+    const remoteVideo = document.getElementById("remoteVideo");
+    const createBtn = document.getElementById("createBtn");
+    const linkDiv = document.getElementById("link");
+    const roomId = location.hash.substring(1) || Math.random().toString(36).substring(2, 8);
+    const ws = new WebSocket("wss://signal.example.com"); // תחליף לשרת signaling משלך
+    const pc = new RTCPeerConnection({
+      iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+    });
+
+    let localStream;
+
+    async function init() {
+      localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      localVideo.srcObject = localStream;
+      localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
+
+      pc.ontrack = (event) => {
+        remoteVideo.srcObject = event.streams[0];
+      };
+
+      ws.onmessage = async (event) => {
+        const data = JSON.parse(event.data);
+        if (data.room !== roomId) return;
+        if (data.offer) {
+          await pc.setRemoteDescription(data.offer);
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          ws.send(JSON.stringify({ room: roomId, answer }));
+        } else if (data.answer) {
+          await pc.setRemoteDescription(data.answer);
+        } else if (data.ice) {
+          await pc.addIceCandidate(data.ice);
+        }
+      };
+
+      pc.onicecandidate = (event) => {
+        if (event.candidate) {
+          ws.send(JSON.stringify({ room: roomId, ice: event.candidate }));
+        }
+      };
+    }
+
+    createBtn.onclick = () => {
+      const url = location.origin + location.pathname + "#" + roomId;
+      linkDiv.textContent = "קישור לשיחה: " + url;
+      linkDiv.onclick = () => navigator.clipboard.writeText(url);
+      ws.onopen = async () => {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        ws.send(JSON.stringify({ room: roomId, offer }));
+      };
+      init();
+    };
+
+    if (location.hash) {
+      createBtn.style.display = "none";
+      ws.onopen = () => ws.send(JSON.stringify({ room: roomId }));
+      init();
+    }
+  </script>
+</body>
+</html>
